@@ -78,7 +78,7 @@ label{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:3px}
 <div class="bar np"><i data-lucide="folder-kanban"></i><select id="prj" onchange="go(+this.value)"></select><input id="newp" placeholder="Nama project baru"><button onclick="newP()"><i data-lucide="folder-plus"></i>Buat project</button><button id="dp" onclick="delP(this)"><i data-lucide="folder-x"></i>Hapus project</button></div>
 <section id="p1">
 <div class="grid" id="sum"></div>
-<div class="bar"><input id="q" placeholder="Cari part / material" oninput="draw()"><button onclick="add()"><i data-lucide="plus-circle"></i>Tambah part</button><button onclick="toXlsx()"><i data-lucide="file-spreadsheet"></i>Ekspor Excel</button><button onclick="backup()"><i data-lucide="database-backup"></i>Cadangkan data</button><label>Pulihkan data<input type="file" accept=".json" onchange="restore(this)"></label><button onclick="copy()"><i data-lucide="clipboard-copy"></i>Salin ke Excel</button><button id="rs" onclick="reset()"><i data-lucide="rotate-ccw"></i>Data awal</button><span id="msg"></span></div>
+<div class="bar"><input id="q" placeholder="Cari part / material" oninput="draw()"><button onclick="add()"><i data-lucide="plus-circle"></i>Tambah part</button><label>Impor Excel<input type="file" accept=".xlsx" onchange="importXlsx(this)"></label><button onclick="toXlsx()"><i data-lucide="file-spreadsheet"></i>Ekspor Excel</button><button onclick="backup()"><i data-lucide="database-backup"></i>Cadangkan data</button><label>Pulihkan data<input type="file" accept=".json" onchange="restore(this)"></label><button onclick="copy()"><i data-lucide="clipboard-copy"></i>Salin ke Excel</button><button id="rs" onclick="reset()"><i data-lucide="rotate-ccw"></i>Data awal</button><span id="msg"></span></div>
 <div class="card sc"><table id="tb"></table></div>
 </section>
 <section id="p4" hidden>
@@ -148,6 +148,27 @@ async function saveFile(filename,data){if(window.claude){const d=await claude.us
 async function backup(){save();try{await saveFile('cadangan-sheetmetal.json',new Blob([JSON.stringify({P:PJ,M})],{type:'application/json'}))}catch(e){$('msg').textContent='Cadangan batal atau gagal'}}
 function restore(el){const f=el.files[0];if(!f)return;f.text().then(x=>{const d=JSON.parse(x);if(!d.P?.length||!d.M?.p)throw 0;PJ.splice(0,PJ.length,...d.P);M=d.M;try{localStorage.smpMat=JSON.stringify(M)}catch(e){}go(0);drawM();$('msg').textContent='Data dipulihkan'}).catch(()=>$('msg').textContent='File cadangan tidak valid');el.value=''}
 const P_name=()=>PJ[c0].nm;
+async function readXlsx(buf){
+const wb=new ExcelJS.Workbook();await wb.xlsx.load(buf);
+const val=c=>{let v=c.value;if(v&&typeof v=='object'){if(v.richText)v=v.richText.map(x=>x.text).join('');else if('text'in v)v=v.text;else v=v.result}return v==null||typeof v=='object'?'':typeof v=='string'?v.trim():v};
+const norm=s=>String(s).toLowerCase().replace(/\s/g,'');
+const head=ws=>{const h={};ws.getRow(1).eachCell((c,i)=>h[norm(val(c))]=i);return h};
+const ws=[wb.getWorksheet('FORM'),...wb.worksheets].find(w=>w&&head(w).partno);
+const out=[],price={p:[],r:[]};
+if(ws){const h=head(ws),find=s=>h[Object.keys(h).find(k=>k.startsWith(s))];
+ws.eachRow((row,n)=>{if(n==1)return;const g=s=>{const i=find(s);return i?val(row.getCell(i)):''};
+if(g('partno')===''||g('partname')==='')return;
+const pc=find('hargaproses')||h.harga,m=pc&&String(row.getCell(pc).formula||'').match(/\)\+(\d+)$/);
+out.push({pn:String(g('partno')),nm:String(g('partname')),mt:g('material'),eq:g('materialequivalent'),pl:g('harga1plat'),g:g('totalpanjang'),t:g('tebalplat'),f:g('faktor')||10.3,ad:m?+m[1]:0,k:find('hargaproses')?g('hargamaterial'):0,qty:g('annualqty'),moq:g('moq'),out:g('output1plat')})})}
+const t=wb.worksheets.find(w=>/plate.*round/i.test(w.name));
+if(t)t.eachRow((row,n)=>{if(n<3)return;const g=cols=>cols.map(c=>val(row.getCell(c)));const p=g([2,3,4,5,6]),r=g([8,9,10,11,12]);if(p[0]!=='')price.p.push(p);if(r[0]!=='')price.r.push(r)});
+return{out,price}}
+async function importXlsx(el){const f=el.files[0];if(!f)return;el.value='';try{const{out,price}=await readXlsx(await f.arrayBuffer());
+if(!out.length&&!price.p.length&&!price.r.length){$('msg').textContent='Tidak ada data yang cocok di file ini';return}
+let added=0;['p','r'].forEach(k=>price[k].forEach(a=>{const i=M[k].findIndex(b=>b[0]==a[0]&&+b[1]==+a[1]);if(i<0){M[k].push(a);added++}else M[k][i]=a}));
+try{localStorage.smpMat=JSON.stringify(M)}catch(e){}drawM();
+if(out.length){PJ.push({nm:f.name.replace(/\.xlsx$/i,''),rows:out});go(PJ.length-1)}
+$('msg').textContent=`${out.length} part diimpor ke project baru; harga material: ${price.p.length+price.r.length} dibaca, ${added} baru`}catch(e){$('msg').textContent='Gagal membaca file (gunakan format .xlsx)'}}
 function add(o){rows.push({pn:'',nm:'',mt:'',eq:'',t:'',g:'',f:10.3,ad:0,pl:'',out:1,k:'',qty:1,moq:1,...o});$('q').value='';draw();save()}
 function del(i,b){if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Hapus?';return}rows.splice(i,1);save();draw()}
 function reset(){const b=$('rs');if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Klik lagi: perubahan hilang';return}rows=structuredClone(SEED);save();location.hash='';b.dataset.ok='';b.textContent='Data awal';draw()}
