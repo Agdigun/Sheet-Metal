@@ -75,7 +75,8 @@ label{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:3px}
 </style></head><body>
 <h1 class="np"><i data-lucide="factory"></i>SheetMetal Pro</h1>
 <div class="bar np"><button id="t1" onclick="tab(1)"><i data-lucide="receipt-text"></i>Perencanaan Harga</button><button id="t3" onclick="tab(3)"><i data-lucide="tags"></i>Harga Material</button><button id="t4" onclick="tab(4)"><i data-lucide="file-text"></i>Surat Penawaran</button><button id="t2" onclick="tab(2)"><i data-lucide="scissors"></i>Kalkulator Lintasan</button></div>
-<div class="bar np"><i data-lucide="folder-kanban"></i><select id="prj" onchange="go(+this.value)"></select><input id="newp" placeholder="Nama project baru"><button onclick="newP()"><i data-lucide="folder-plus"></i>Buat project</button><button id="dp" onclick="delP(this)"><i data-lucide="folder-x"></i>Hapus project</button></div>
+<div class="bar np"><i data-lucide="folder-kanban"></i><select id="prj" onchange="go(+this.value)"></select><input id="newp" placeholder="Nama project baru"><button onclick="newP()"><i data-lucide="folder-plus"></i>Buat project</button><button id="dp" onclick="delP(this)"><i data-lucide="folder-x"></i>Hapus project</button><button onclick="saveProject()"><i data-lucide="save"></i>Simpan project</button><button onclick="openProject()"><i data-lucide="folder-open"></i>Buka project</button><input id="of" type="file" accept=".json" hidden onchange="openInput(this)"><small id="as"></small></div>
+<details class="card np" id="sync"><summary><b>Sinkron antar perangkat</b> · <span id="ss">Sinkron mati</span></summary><div class="grid" style="margin-top:10px"><label>Project URL Supabase<input id="su"></label><label>Publishable / anon key<input id="sk"></label><label>Email<input id="se" type="email"></label><label>Password<input id="sp" type="password"></label></div><div class="bar"><button onclick="connect()"><i data-lucide="cloud"></i>Hubungkan</button><button onclick="disconnect()"><i data-lucide="cloud-off"></i>Putuskan</button></div></details>
 <section id="p1">
 <div class="grid" id="sum"></div>
 <div class="bar"><input id="q" placeholder="Cari part / material" oninput="draw()"><button onclick="add()"><i data-lucide="plus-circle"></i>Tambah part</button><label>Impor Excel<input type="file" accept=".xlsx" onchange="importXlsx(this)"></label><button onclick="toXlsx()"><i data-lucide="file-spreadsheet"></i>Ekspor Excel</button><button onclick="backup()"><i data-lucide="database-backup"></i>Cadangkan data</button><label>Pulihkan data<input type="file" accept=".json" onchange="restore(this)"></label><button onclick="copy()"><i data-lucide="clipboard-copy"></i>Salin ke Excel</button><button id="rs" onclick="reset()"><i data-lucide="rotate-ccw"></i>Data awal</button><span id="msg"></span></div>
@@ -103,7 +104,7 @@ const ic=()=>window.lucide&&lucide.createIcons();
 let PJ,c0=0,rows;try{PJ=JSON.parse(localStorage.smpPJrj)}catch(e){}
 if(!PJ||!PJ.length){let old;try{old=JSON.parse(localStorage.smpForm)}catch(e){}PJ=[{nm:'Project 1',cust:'',rows:old||structuredClone(SEED)}]}
 try{c0=Math.min(+localStorage.smpCur||0,PJ.length-1)}catch(e){}rows=PJ[c0].rows;
-const save=()=>{PJ[c0].rows=rows;try{localStorage.smpPrj=JSON.stringify(PJ);localStorage.smpCur=c0}catch(e){}};
+const save=()=>{PJ[c0].rows=rows;try{localStorage.smpPrj=JSON.stringify(PJ);localStorage.smpCur=c0}catch(e){}window.onsaved&&window.onsaved()};
 const COL=[['pn','PART NO','w'],['nm','PART NAME','w'],['mt','Material','w'],['eq','Material Equivalent'],['pl','Harga 1 Plat 2440 x 1220'],['g','Total panjang lintasan'],['t','Tebal plat'],['f','Faktor pengali (Rp)'],['=0','Harga Proses/Pcs'],['k','Harga Material/Pcs'],['=1','Cost Proses+Material'],['=2','TOTAL PRICE BY ANNUAL QTY'],['moq','MOQ'],['qty','Annual Qty'],['=3','Margin Kotor'],['out','Output 1 plat'],['=4','Kebutuhan Plat (Actual)'],['=5','Kebutuhan Plat'],['=6','Produk Sisa']];
 function calc(r){const n=v=>+v||0,pr=n(r.g)*n(r.t)*n(r.f)+(n(r.g)?n(r.ad):0),mat=r.k===''||r.k==null?(n(r.out)?n(r.pl)/r.out:0):n(r.k),h=pr+mat,pt=n(r.out)?Math.ceil(n(r.qty)/r.out):0;return{pr,mat,h,tot:h*n(r.qty),pt,sisa:pt*n(r.out)-n(r.qty),mg:pr&&pt?n(r.qty)*pr-n(r.pl)*pt:null}}
 const vals=(r,c)=>[c.pr,c.h,c.tot,c.mg??'',+r.out?r.qty/r.out:0,c.pt,c.sisa];
@@ -169,6 +170,63 @@ let added=0;['p','r'].forEach(k=>price[k].forEach(a=>{const i=M[k].findIndex(b=>
 try{localStorage.smpMat=JSON.stringify(M)}catch(e){}drawM();
 if(out.length){PJ.push({nm:f.name.replace(/\.xlsx$/i,''),rows:out});go(PJ.length-1)}
 $('msg').textContent=`${out.length} part diimpor ke project baru; harga material: ${price.p.length+price.r.length} dibaca, ${added} baru`}catch(e){$('msg').textContent='Gagal membaca file (gunakan format .xlsx)'}}
+let FH=null,FP=null,tm,chain=Promise.resolve();
+const canPick=()=>!window.claude&&!!window.showSaveFilePicker;
+const TYPES=[{description:'Project SheetMetal',accept:{'application/json':['.json']}}];
+const note=x=>{$('as').textContent=x};
+const stamp=()=>new Date().toLocaleTimeString('id-ID');
+const pack=p=>JSON.stringify({project:p});
+function writeFile(){const h=FH,p=FP;if(!h||!PJ.includes(p))return;chain=chain.then(async()=>{const w=await h.createWritable();await w.write(pack(p));await w.close();note('Autosave ke '+h.name+' '+stamp())}).catch(()=>note('Gagal menulis file, klik Simpan project lagi'))}
+window.onsaved=()=>{const linked=FH&&FP===PJ[c0];note((linked?'Menyimpan ke file… ':'Tersimpan otomatis di perangkat ')+(linked?'':stamp()));if(FH){clearTimeout(tm);tm=setTimeout(writeFile,700)}};
+async function saveProject(){save();const p=PJ[c0],name=String(p.nm).replace(/[^\w-]+/g,'_')+'.smp.json';try{if(canPick()){clearTimeout(tm);writeFile();FH=await showSaveFilePicker({suggestedName:name,types:TYPES});FP=p;writeFile()}else if(await saveFile(name,new Blob([pack(p)],{type:'application/json'})))note('File project diunduh')}catch(e){if(e.name!='AbortError')note('Gagal menyimpan project')}}
+function addProject(text){const p=JSON.parse(text).project;if(!p||!Array.isArray(p.rows))throw 0;const base=p.nm||'Project';let n=base,i=2;while(PJ.some(x=>x.nm===n))n=`${base} (${i++})`;p.nm=n;PJ.push(p);go(PJ.length-1);tab(1);return p}
+async function openProject(){if(!canPick()){$('of').click();return}try{const[h]=await showOpenFilePicker({types:TYPES});const p=addProject(await(await h.getFile()).text());clearTimeout(tm);writeFile();FH=h;FP=p;note('Terbuka: '+h.name+' (autosave aktif)')}catch(e){if(e.name!='AbortError')note('File project tidak valid')}}
+function openInput(el){const f=el.files[0];if(!f)return;el.value='';f.text().then(addProject).then(()=>note('Project dibuka')).catch(()=>note('File project tidak valid'))}
+const SK='smpSyncCfg';
+let CF=null,ST={},token='',texp=0,running=false,kt,pt;
+try{CF=JSON.parse(localStorage[SK])}catch(e){}
+const stat=x=>{$('ss').textContent=x};
+const stKey=()=>'smpSt_'+CF.url+'_'+CF.email;
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,10);
+const saveCfg=()=>{try{localStorage[SK]=JSON.stringify(CF)}catch(e){}};
+async function auth(grant,body){const r=await fetch(CF.url+'/auth/v1/token?grant_type='+grant,{method:'POST',headers:{apikey:CF.key,'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok){const e=Error('Login gagal, periksa URL, key, email, dan password');e.auth=r.status<500;throw e}const d=await r.json();token=d.access_token;texp=Date.now()+(d.expires_in-60)*1000;CF.rt=d.refresh_token;saveCfg()}
+async function api(method,q,body){if(Date.now()>texp)await auth('refresh_token',{refresh_token:CF.rt});const r=await fetch(CF.url+'/rest/v1/smp'+q,{method,headers:{apikey:CF.key,Authorization:'Bearer '+token,'Content-Type':'application/json',Prefer:method=='PATCH'?'return=representation':'return=minimal'},body:body&&JSON.stringify(body)});if(!r.ok)throw Error('Server menolak ('+r.status+'), periksa tabel smp');return method=='GET'||method=='PATCH'?r.json():null}
+async function connect(){const url=$('su').value.trim().replace(/\/(rest\/v1)?\/?$/,''),key=$('sk').value.trim(),email=$('se').value.trim(),password=$('sp').value;if(!/^https:\/\//.test(url)||!key||!email||!password){stat('Isi keempat kolom');return}
+CF={url,key,email};texp=0;try{await auth('password',{email,password});$('sp').value='';try{ST=JSON.parse(localStorage[stKey()])}catch(e){ST={}}start()}catch(e){CF=null;stat(e.message)}}
+function disconnect(){CF=null;token='';clearInterval(pt);try{delete localStorage[SK]}catch(e){}stat('Sinkron mati')}
+function start(){clearInterval(pt);pt=setInterval(sync,8000);stat('Menghubungkan…');sync()}
+async function sync(){if(!CF||running)return;running=true;try{
+const remote=new Map((await api('GET','?select=id,data,rev')).map(x=>[x.id,x]));
+const typing=/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName);
+const cur=PJ[c0];cur.rows=rows;PJ.forEach(p=>p.id=p.id||(p.seed?'awal':newId()));
+const ops=[];let changed=false;
+const push=(id,data,old)=>ops.push({id,s:JSON.stringify(data),old});
+const local=new Map(PJ.map(p=>[p.id,p]));local.set('mat',M);
+for(const id of new Set([...local.keys(),...remote.keys(),...Object.keys(ST)])){
+const L=local.get(id),R=remote.get(id),B=ST[id],s=L&&JSON.stringify(L);
+const take=()=>{if(id=='mat'){M=R.data}else{const i=PJ.findIndex(p=>p.id===id);if(i<0)PJ.push(R.data);else PJ[i]=R.data}ST[id]={rev:R.rev,s:JSON.stringify(R.data)};changed=true};
+const empty=id=='mat'?!M.p.length&&!M.r.length:L&&!L.rows.length&&(id=='awal'||L.nm=='Project 1');
+if(L&&R){const lc=!B||s!==B.s,rc=!B||R.rev!==B.rev;
+if(!rc){if(lc)push(id,L,B.rev)}
+else if(typing)continue;
+else if(!lc||empty||s===JSON.stringify(R.data)||(id=='mat'))take();
+else{const copy={...L,id:newId(),nm:L.nm+' (salinan konflik)',seed:0};take();PJ.push(copy);push(copy.id,copy)}}
+else if(L){if(B&&s===B.s){if(typing)continue;const i=PJ.indexOf(L);if(i>=0){PJ.splice(i,1);changed=true}delete ST[id]}else if(!empty)push(id,L)}
+else if(R){if(B&&R.rev===B.rev)ops.push({id,del:1,old:B.rev});else if(!typing)take()}
+else delete ST[id]}
+if(changed){if(!PJ.length)PJ.push({id:newId(),nm:'Project 1',cust:'',rows:[]});c0=Math.max(0,PJ.findIndex(p=>p.id===cur.id));rows=PJ[c0].rows;try{localStorage.smpMat=JSON.stringify(M)}catch(e){}save();fill();draw();drawM();if(!$('p4').hidden)quote()}
+for(const o of ops){const at='?id=eq.'+encodeURIComponent(o.id)+'&rev=eq.'+o.old;
+if(o.del){await api('DELETE',at);delete ST[o.id];continue}
+const rev=newId(),body={id:o.id,data:JSON.parse(o.s),rev};
+if(o.old){if(!(await api('PATCH',at,body)).length)continue}else await api('POST','',body);
+ST[o.id]={rev,s:o.s}}
+try{localStorage[stKey()]=JSON.stringify(ST);localStorage.smpPrj=JSON.stringify(PJ)}catch(e){}
+stat('Tersinkron '+stamp())
+}catch(e){stat(e.auth?'Sesi berakhir, hubungkan ulang':navigator.onLine===false?'Offline, perubahan dikirim saat online':e.message)}finally{running=false}}
+function initSync(){if(window.claude){$('sync').hidden=true;return}
+const prev=window.onsaved;window.onsaved=()=>{prev();clearTimeout(kt);kt=setTimeout(sync,1500)};
+if(CF){$('su').value=CF.url;$('sk').value=CF.key;$('se').value=CF.email;try{ST=JSON.parse(localStorage[stKey()])}catch(e){}start()}
+window.addEventListener?.('online',sync);window.addEventListener?.('focus',sync)}
 function add(o){rows.push({pn:'',nm:'',mt:'',eq:'',t:'',g:'',f:10.3,ad:0,pl:'',out:1,k:'',qty:1,moq:1,...o});$('q').value='';draw();save()}
 function del(i,b){if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Hapus?';return}rows.splice(i,1);save();draw()}
 function reset(){const b=$('rs');if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Klik lagi: perubahan hilang';return}rows=structuredClone(SEED);save();location.hash='';b.dataset.ok='';b.textContent='Data awal';draw()}
@@ -204,5 +262,5 @@ let L=0,skip=0,pts=[],pc=0;E.forEach(({t,p,d})=>{if(t=='LINE'){L+=Math.hypot(d[1
 if(!L){$('dm').textContent='Tidak ada garis yang terbaca (gunakan DXF ASCII).';return}
 const xs=pts.map(q=>q[0]),ys=pts.map(q=>q[1]),mm=z=>+(z.reduce((m,x)=>Math.max(m,x),-1e12)-z.reduce((m,x)=>Math.min(m,x),1e12)).toFixed(2);
 cs=[{k:'free',role:'luar',n:1,v:[+L.toFixed(2),mm(xs),mm(ys)]}];$('dm').textContent=`DXF terbaca. ${skip} entitas tidak didukung dilewati. Luas memakai kotak pembatas; tusukan dihitung 1 (ada ${pc} kontur tertutup, sesuaikan lead-in).`;drawC()})}
-fill();draw();drawM();tab(1);if(!window.claude){$('pr').hidden=false;$('ph').hidden=true};addC('rect','luar');addC('circle','lubang');
+fill();draw();drawM();tab(1);initSync();if(!window.claude){$('pr').hidden=false;$('ph').hidden=true};addC('rect','luar');addC('circle','lubang');
 </script><script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js')</script></body></html>
