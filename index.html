@@ -84,6 +84,7 @@ label{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:3px}
 </section>
 <section id="p4" hidden>
 <div class="card np"><div class="grid" id="qf"></div><button id="pr" onclick="window.print()" hidden><i data-lucide="printer"></i>Cetak / Simpan PDF</button><small id="ph">Untuk menyimpan PDF gunakan menu Export → PDF.</small></div>
+<div class="bar np"><button onclick="exportLetter()"><i data-lucide="file-spreadsheet"></i>Ekspor Surat ke Excel</button><label>Muat template surat<input type="file" accept=".xlsx" onchange="loadTpl(this)"></label><small id="lm"></small></div>
 <div class="card" id="doc"></div>
 </section>
 <section id="p3" hidden>
@@ -127,7 +128,7 @@ function fill(){$('prj').innerHTML=PJ.map((p,i)=>`<option value="${i}">${esc(p.n
 function go(i){c0=i;rows=PJ[i].rows;$('q').value='';save();fill();draw();if(!$('p4').hidden)quote()}
 function newP(){const n=$('newp').value.trim();if(!n){$('newp').focus();return}PJ.push({nm:n,rows:[]});$('newp').value='';go(PJ.length-1);tab(1)}
 function delP(b){if(PJ.length<2){b.textContent='Minimal satu project';return}if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Yakin hapus project ini?';return}PJ.splice(c0,1);c0=0;rows=PJ[0].rows;go(0)}
-const QF=[['co','Perusahaan Anda'],['cust','Kepada (customer)'],['no','No. penawaran'],['date','Tanggal','date'],['ppn','PPN %','number'],['note','Catatan / syarat']];
+const QF=[['co','Perusahaan Anda'],['cust','Kepada (customer)'],['no','No. penawaran'],['date','Tanggal','date'],['per','Perihal'],['rev','Revisi'],['lamp','Lampiran'],['rfq','Kebutuhan (nama RFQ)'],['ttd','Penanda tangan'],['jab','Jabatan'],['ppn','PPN % (tampilan layar)','number'],['note','Catatan / syarat']];
 function quote(){const p=PJ[c0];$('qf').innerHTML=QF.map(([k,l,ty])=>`<label>${l}<input type="${ty||'text'}" value="${esc(p[k])}" oninput="PJ[c0].${k}=this.value;save();paper()"></label>`).join('');paper()}
 function paper(){const p=PJ[c0],all=rows.map(r=>[r,Math.round(calc(r).h)]),L=all.filter(x=>x[1]>0),sub=L.reduce((s,[r,h])=>s+h*(+r.qty||0),0),tax=Math.round(sub*(+p.ppn||0)/100),skip=all.length-L.length;
 $('doc').innerHTML=`<h2>PENAWARAN HARGA</h2><p><b>${esc(p.co)}</b></p><p>No: ${esc(p.no)}<br>Tanggal: ${esc((p.date||'').split('-').reverse().join('-'))}<br>Kepada: ${esc(p.cust)}<br>Project: ${esc(p.nm)}</p><div style="overflow:auto"><table><tr>${['No','Part No','Part Name','Material','Tebal','Qty/tahun','MOQ','Harga/pcs','Total'].map(h=>'<th>'+h).join('')}</tr>${L.map(([r,h],i)=>'<tr>'+[i+1,esc(r.pn),esc(r.nm),esc(r.mt),esc(r.t),nf(r.qty,0),esc(r.moq),rp(h),rp(h*(+r.qty||0))].map(v=>'<td>'+v).join('')+'</tr>').join('')}</table></div><p style="text-align:right">Subtotal: ${rp(sub)}<br>PPN ${nf(p.ppn)}%: ${rp(tax)}<br><b>Total: ${rp(sub+tax)}</b></p><p>${esc(p.note)}</p><p>Hormat kami,<br><br><br><br>(........................)</p>`+(skip?`<p class="np neg">${skip} part belum punya harga, tidak dimasukkan.</p>`:'')}
@@ -227,6 +228,37 @@ function initSync(){if(window.claude){$('sync').hidden=true;return}
 const prev=window.onsaved;window.onsaved=()=>{prev();clearTimeout(kt);kt=setTimeout(sync,1500)};
 if(CF){$('su').value=CF.url;$('sk').value=CF.key;$('se').value=CF.email;try{ST=JSON.parse(localStorage[stKey()])}catch(e){}start()}
 window.addEventListener?.('online',sync);window.addEventListener?.('focus',sync)}
+const TPL_B64='';
+const tplData=()=>{let s=TPL_B64;if(!s)try{s=localStorage.smpTpl}catch(e){}return s?Uint8Array.from(atob(s),c=>c.charCodeAt(0)):null};
+function loadTpl(el){const f=el.files[0];if(!f)return;el.value='';f.arrayBuffer().then(async b=>{await new ExcelJS.Workbook().xlsx.load(b);let s='';new Uint8Array(b).forEach(x=>s+=String.fromCharCode(x));localStorage.smpTpl=btoa(s);$('lm').textContent='Template tersimpan'}).catch(()=>$('lm').textContent='Template gagal dimuat')}
+async function buildLetter(tpl,p,list){
+const src=new ExcelJS.Workbook();await src.xlsx.load(tpl);const a=src.worksheets[0];
+const wb=new ExcelJS.Workbook();wb._themes=src._themes;const ws=wb.addWorksheet('Surat Penawaran',{views:a.views});
+const n=list.length,add=n-1,map=r=>r<=28?r:r+add,clone=o=>JSON.parse(JSON.stringify(o));
+for(let c=1;c<=15;c++)ws.getColumn(c).width=a.getColumn(c).width;
+const copy=(from,to)=>{const s=a.getRow(from),d=ws.getRow(to);if(s.height)d.height=s.height;for(let c=1;c<=15;c++){const x=s.getCell(c),y=d.getCell(c);y.style=clone(x.style);if(!x.isMerged||x.master===x)y.value=x.value}};
+for(let r=1;r<=a.rowCount;r++)if(r!==28)copy(r,map(r));
+for(let i=0;i<n;i++)copy(28,28+i);
+(a.model.merges||[]).forEach(m=>{const[,c1,r1,c2,r2]=m.match(/([A-Z]+)(\d+):([A-Z]+)(\d+)/);ws.mergeCells(`${c1}${map(+r1)}:${c2}${map(+r2)}`)});
+const set=(cell,v)=>ws.getCell(cell).value=v,at=(col,r)=>col+map(r);
+list.forEach((x,i)=>{const r=28+i,k=x.price,q=+x.qty||0,moq=+x.moq||0,f=(formula,result)=>({formula,result});
+[['B',i+1],['C',x.pn],['D',x.nm],['E',1],['F','PCS'],['G',f(`K${r}*40%`,k*.4)],['H',f(`K${r}*55%`,k*.55)],['I',f(`K${r}*3%`,k*.03)],['J',f(`K${r}*2%`,k*.02)],['K',k],['L',moq],['M',f(`SUM(L${r}*K${r})`,moq*k)],['N',q],['O',f(`SUM(N${r}*K${r})`,q*k)]].forEach(([c,v])=>set(c+r,v))});
+const last=27+n,sum=g=>list.reduce((s,x)=>s+g(x),0);
+[['E',n],['K',sum(x=>x.price)],['L',sum(x=>+x.moq||0)],['M',sum(x=>x.price*(+x.moq||0))],['N',sum(x=>+x.qty||0)],['O',sum(x=>x.price*(+x.qty||0))]].forEach(([c,v])=>set(at(c,29),{formula:`SUM(${c}28:${c}${last})`,result:v}));
+const tv=c=>String(a.getCell(c).value||''),d=p.date?new Date(p.date+'T00:00:00'):new Date();
+set('O12',tv('O12').split(',')[0]+', '+d.toLocaleDateString('id-ID',{day:'2-digit',month:'long',year:'numeric'}));
+set('D14',': '+(p.no||''));set('D15',': '+(p.per||'Penawaran Harga'));set('D16',': '+(p.rev||'-'));set('D17',': '+(p.lamp||'-'));
+set('C20',p.cust||'');set('C24',`              Sehubungan dengan adanya kebutuhan  “${p.rfq||p.nm}”`);
+if(p.ttd)set(at('C',50),p.ttd);if(p.jab)set(at('C',51),p.jab);
+a.getImages().forEach(im=>{const m=src.getImage(+im.imageId),id=wb.addImage({buffer:m.buffer,extension:m.extension}),R=im.range;
+const pos=t=>({nativeCol:t.nativeCol,nativeColOff:t.nativeColOff,nativeRow:t.nativeRow+(t.nativeRow>=28?add:0),nativeRowOff:t.nativeRowOff});
+ws.addImage(id,R.br?{tl:pos(R.tl),br:pos(R.br),editAs:'oneCell'}:{tl:pos(R.tl),ext:R.ext,editAs:'oneCell'})});
+ws.pageSetup={...a.pageSetup,fitToPage:true,fitToWidth:1,fitToHeight:n>20?0:1,printArea:`A1:O${map(a.rowCount)}`,printTitlesRow:n>20?'26:27':undefined};
+ws.getRow(26).height=22;ws.getRow(27).height=22;
+return wb.xlsx.writeBuffer()}
+const priced=()=>rows.map(r=>({...r,price:Math.round(calc(r).h)})).filter(r=>r.price>0);
+async function exportLetter(){const m=$('lm'),tpl=tplData(),list=priced();if(!tpl){m.textContent='Muat dulu template surat (.xlsx)';return}if(!list.length){m.textContent='Belum ada part yang punya harga';return}
+try{const data=new Blob([await buildLetter(tpl,PJ[c0],list)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});if(await saveFile('Surat_Penawaran_'+P_name().replace(/[^\w-]+/g,'_')+'.xlsx',data))m.textContent='Surat penawaran dibuat'}catch(e){m.textContent='Gagal membuat surat'}}
 function add(o){rows.push({pn:'',nm:'',mt:'',eq:'',t:'',g:'',f:10.3,ad:0,pl:'',out:1,k:'',qty:1,moq:1,...o});$('q').value='';draw();save()}
 function del(i,b){if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Hapus?';return}rows.splice(i,1);save();draw()}
 function reset(){const b=$('rs');if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Klik lagi: perubahan hilang';return}rows=structuredClone(SEED);save();location.hash='';b.dataset.ok='';b.textContent='Data awal';draw()}
